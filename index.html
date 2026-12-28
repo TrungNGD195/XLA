@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ôn tập Xử lý ảnh (PTIT) — Lý thuyết • Bài tập tính toán • Giải đề thi</title>
+  <meta name="description" content="Cổng ôn tập môn Xử lý ảnh (PTIT - INT1362) bám sát Giáo trình & Slide: Giải bài lý thuyết cô đọng, 46 bài tập tính toán theo Chương & Dạng bài, và 11 đề thi thật giải chi tiết dạng ảnh sắc nét." />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231e3a5f'/%3E%3Ctext x='32' y='42' text-anchor='middle' font-family='Segoe UI,Arial' font-weight='800' font-size='24' fill='%23ffffff'%3EXLA%3C/text%3E%3C/svg%3E" />
+</head>
+<body>
+  <!-- TOP NAVIGATION BAR -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="topbar-left">
+        <button id="menuToggle" class="icon-btn mobile-only" aria-label="Mở danh mục">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <a href="#home" class="brand" id="brandHome">
+          <span class="brand-logo">XLA</span>
+          <span class="brand-text">
+            <strong>Ôn tập Xử lý ảnh</strong>
+            <small>PTIT • Giáo trình &amp; Slide</small>
+          </span>
+        </a>
+      </div>
+
+      <nav class="main-tabs" aria-label="3 khu ôn tập chính">
+        <button class="tab-btn active" data-section="theory">
+          <span class="tab-icon">📖</span>
+          <span class="tab-label">Lý thuyết</span>
+          <span class="tab-count" id="cntTheory">40</span>
+        </button>
+        <button class="tab-btn" data-section="calc">
+          <span class="tab-icon">🧮</span>
+          <span class="tab-label">Bài tập tính toán</span>
+          <span class="tab-count" id="cntCalc">46</span>
+        </button>
+        <button class="tab-btn" data-section="exams">
+          <span class="tab-icon">📝</span>
+          <span class="tab-label">Giải đề thi</span>
+          <span class="tab-count" id="cntExams">11</span>
+        </button>
+      </nav>
+
+      <div class="topbar-right">
+        <div class="search-wrap">
+          <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="searchInput" type="search" placeholder="Tìm nhanh (VD: Otsu, Canny, 6.T11, Đề 5)..." autocomplete="off" />
+          <div id="searchResults" class="search-dropdown hidden"></div>
+        </div>
+        <button id="selfTestBtn" class="pill-btn" title="Ẩn lời giải để tự làm trước">
+          <span class="dot"></span>
+          <span class="pill-text">Tự luyện</span>
+        </button>
+        <button id="themeBtn" class="icon-btn" title="Đổi giao diện Sáng / Tối" aria-label="Đổi giao diện">🌙</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- MOBILE DRAWER BACKDROP -->
+  <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>
+
+  <!-- MAIN APP LAYOUT -->
+  <div class="app-layout">
+    <!-- SIDEBAR -->
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-top">
+        <div class="progress-card">
+          <div class="progress-head">
+            <span>Tiến độ ôn tập</span>
+            <strong id="progressText">0 / 97</strong>
+          </div>
+          <div class="progress-bar"><div id="progressFill" class="progress-fill" style="width:0%"></div></div>
+        </div>
+        <button id="closeDrawer" class="icon-btn mobile-only" aria-label="Đóng danh mục">✕</button>
+      </div>
+      <div id="sidebarTree" class="sidebar-tree"></div>
+    </aside>
+
+    <!-- CONTENT STAGE -->
+    <main class="stage">
+      <!-- OVERVIEW HERO (shown at top of section or toggleable) -->
+      <section id="overviewBanner" class="overview-banner">
+        <div class="overview-content">
+          <div class="overview-badge">HỌC VIỆN CÔNG NGHỆ BƯU CHÍNH VIỄN THÔNG • MÔN XỬ LÝ ẢNH</div>
+          <h1>Kho ôn tập Xử lý ảnh toàn diện — Rõ nét từng bước giải</h1>
+          <p>Toàn bộ <strong>đề bài</strong> và <strong>bài giải chi tiết</strong> được trình bày ở dạng ảnh độ nét cao (công thức chuẩn, bảng tính, ma trận, biểu đồ &amp; cây Huffman trực quan), bám sát 100% Giáo trình PGS.TS. Đỗ Năng Toàn &amp; Slide bài giảng, <strong>không làm tắt bất kỳ bước nào</strong>.</p>
+          <div class="zone-cards">
+            <button class="zone-card z-theory" data-jump="theory">
+              <div class="zc-top"><span class="zc-ico">📖</span><span class="zc-num">40 câu</span></div>
+              <strong>Khu 1: Giải bài lý thuyết</strong>
+              <span>Ngân hàng 1đ, 2đ &amp; Lý thuyết Chương 3–7. Cô đọng, đủ ý cốt lõi.</span>
+            </button>
+            <button class="zone-card z-calc" data-jump="calc">
+              <div class="zc-top"><span class="zc-ico">🧮</span><span class="zc-num">46 bài</span></div>
+              <strong>Khu 2: Giải bài tính toán</strong>
+              <span>Trọn bộ BT Chương 3–7, phân theo Chương &amp; từng Dạng bài.</span>
+            </button>
+            <button class="zone-card z-exams" data-jump="exams">
+              <div class="zc-top"><span class="zc-ico">📝</span><span class="zc-num">11 đề</span></div>
+              <strong>Khu 3: Giải đề thi thật</strong>
+              <span>Đề thi PTIT 2018–2024 (kèm ảnh đề gốc &amp; lời giải trọn vẹn 4 câu).</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ACTIVE ITEM VIEWER -->
+      <article id="itemViewer" class="item-viewer">
+        <div class="item-toolbar">
+          <div id="breadcrumb" class="breadcrumb"></div>
+          <div class="item-actions">
+            <button id="markDoneBtn" class="action-btn">
+              <span class="chk-box">✓</span>
+              <span class="btn-lbl">Đánh dấu đã ôn</span>
+            </button>
+            <button id="copyLinkBtn" class="action-btn secondary" title="Sao chép liên kết chia sẻ">🔗 Chia sẻ</button>
+          </div>
+        </div>
+
+        <h2 id="itemTitle" class="item-heading"></h2>
+        <p id="itemSubtitle" class="item-sub hidden"></p>
+
+        <!-- PROBLEM / QUESTION BLOCK -->
+        <section class="card-block">
+          <div class="block-bar bar-de">
+            <div class="block-bar-left">
+              <span class="bar-dot"></span>
+              <strong id="deBlockLabel">ĐỀ BÀI</strong>
+            </div>
+            <div id="examDeTabs" class="mini-tabs hidden">
+              <button class="mini-tab active" data-de-mode="clean">Bản rõ nét</button>
+              <button class="mini-tab" data-de-mode="scans">Ảnh đề thi gốc</button>
+            </div>
+          </div>
+          <div id="deGallery" class="img-stack"></div>
+        </section>
+
+        <!-- SOLUTION BLOCK -->
+        <section class="card-block">
+          <div class="block-bar bar-giai">
+            <div class="block-bar-left">
+              <span class="bar-dot"></span>
+              <strong id="giaiBlockLabel">BÀI GIẢI CHI TIẾT</strong>
+              <span id="giaiPageCount" class="page-chip"></span>
+            </div>
+            <button id="toggleSingleSol" class="mini-toggle hidden">Hiện lời giải</button>
+          </div>
+          <div id="solHiddenGate" class="sol-gate hidden">
+            <div class="gate-ico">🔒</div>
+            <p><strong>Đang bật Chế độ tự luyện</strong> — Hãy tự giải từ đề bài phía trên trước khi xem đáp án!</p>
+            <button id="revealSolBtn" class="reveal-btn">Hiện bài giải chi tiết</button>
+          </div>
+          <div id="giaiGallery" class="img-stack"></div>
+        </section>
+
+        <!-- PREV / NEXT NAVIGATION -->
+        <nav class="pager">
+          <button id="prevBtn" class="pager-btn">
+            <span class="pager-dir">← Bài trước</span>
+            <strong id="prevTitle"></strong>
+          </button>
+          <button id="nextBtn" class="pager-btn next">
+            <span class="pager-dir">Bài tiếp theo →</span>
+            <strong id="nextTitle"></strong>
+          </button>
+        </nav>
+      </article>
+
+      <footer class="site-footer">
+        <p><strong>Ôn tập Xử lý ảnh — PTIT</strong> • Tổng hợp &amp; giải chi tiết từ Giáo trình, Slide, BT Chương 3–7 và Ngân hàng đề thi PTIT.</p>
+        <p class="footer-tip">Mẹo: Nhấn vào bất kỳ ảnh nào để phóng to toàn màn hình • Dùng phím <code>←</code> / <code>→</code> để chuyển bài • Nhấn <code>/</code> để tìm kiếm nhanh.</p>
+      </footer>
+    </main>
+  </div>
+
+  <!-- FULLSCREEN ZOOMABLE LIGHTBOX -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Phóng to ảnh">
+    <div class="lb-topbar">
+      <div class="lb-info">
+        <strong id="lbCaption"></strong>
+        <span id="lbCounter"></span>
+      </div>
+      <div class="lb-controls">
+        <button id="lbZoomOut" class="lb-btn" title="Thu nhỏ">−</button>
+        <span id="lbZoomVal" class="lb-zoom-val">100%</span>
+        <button id="lbZoomIn" class="lb-btn" title="Phóng to">+</button>
+        <button id="lbZoomReset" class="lb-btn" title="Vừa khung">Vừa khung</button>
+        <a id="lbDownload" class="lb-btn" download title="Tải ảnh về">⬇ Tải ảnh</a>
+        <button id="lbClose" class="lb-btn close" title="Đóng (Esc)">✕</button>
+      </div>
+    </div>
+    <div id="lbCanvas" class="lb-canvas">
+      <button id="lbPrev" class="lb-nav prev" aria-label="Ảnh trước">‹</button>
+      <div class="lb-img-wrap" id="lbImgWrap">
+        <img id="lbImg" alt="" />
+      </div>
+      <button id="lbNext" class="lb-nav next" aria-label="Ảnh sau">›</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
