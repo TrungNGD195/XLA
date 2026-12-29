@@ -1,11 +1,8 @@
 (function () {
   const DATA = window.XLA_DATA;
-  if (!DATA) {
-    console.error("Missing window.XLA_DATA");
-    return;
-  }
+  if (!DATA) return;
 
-  // Build flat searchable index & per-section linear lists for Prev/Next
+  // Build normalized lookup indexes
   const flatBySection = { theory: [], calc: [], exams: [] };
   const allItems = [];
   const itemByKey = new Map();
@@ -15,10 +12,12 @@
       const rec = {
         key: `theory/${item.id}`,
         section: "theory",
+        groupId: grp.id,
         id: item.id,
         title: item.title,
         subtitle: grp.title,
-        breadcrumb: ["Giải bài lý thuyết", grp.shortTitle, `Câu ${item.id}`],
+        backRoute: `theory/${grp.id}`,
+        breadcrumb: ["Trang chủ", "Lý thuyết", grp.shortTitle, `Câu ${item.id}`],
         keywords: `${item.id} ${item.title} ${item.keywords || ""}`.toLowerCase(),
         de: item.de,
         giai: item.giai,
@@ -37,10 +36,12 @@
           key: `calc/${p.id}`,
           section: "calc",
           chapterId: ch.id,
+          typeId: tp.id,
           id: p.id,
           title: p.title,
           subtitle: `${ch.title} — ${tp.title}`,
-          breadcrumb: ["Giải bài tính toán", ch.shortTitle, tp.title, p.id],
+          backRoute: `calc/${ch.id}/${tp.id}`,
+          breadcrumb: ["Trang chủ", "Bài tập tính toán", ch.shortTitle, tp.title, p.id],
           keywords: `${p.id} ${ch.title} ${tp.title} ${p.title} ${p.keywords || ""}`.toLowerCase(),
           de: p.de,
           giai: p.giai,
@@ -60,7 +61,8 @@
       id: ex.id,
       title: ex.title,
       subtitle: ex.subtitle,
-      breadcrumb: ["Giải đề thi thật", ex.title],
+      backRoute: "exams",
+      breadcrumb: ["Trang chủ", "Giải đề thi thật", ex.title],
       keywords: `${ex.id} ${ex.title} ${ex.subtitle} ${ex.keywords || ""}`.toLowerCase(),
       de: ex.de,
       giai: ex.giai,
@@ -71,53 +73,33 @@
     itemByKey.set(rec.key, rec);
   }
 
-  // Persisted state
   const STORAGE_DONE = "xla_ptit_done_v1";
   const STORAGE_THEME = "xla_ptit_theme_v1";
   let doneSet = new Set(JSON.parse(localStorage.getItem(STORAGE_DONE) || "[]"));
-  let selfTestMode = false;
-  let revealedKeys = new Set();
-  let currentSection = "calc";
-  let currentItem = flatBySection.calc[0];
-  let currentDeMode = "clean"; // 'clean' | 'scans'
+
+  // Current Reader state
+  let activeItem = null;
+  let activeSlides = [];
+  let activeSlideIdx = 0;
+  let viewAllSlides = false;
+  let listPage = 1;
+  let lastListKey = "";
+  const LIST_PAGE_SIZE = 10;
 
   // DOM refs
+  const viewHome = document.getElementById("viewHome");
+  const viewList = document.getElementById("viewList");
+  const viewReader = document.getElementById("viewReader");
   const tabBtns = document.querySelectorAll(".tab-btn");
-  const sidebar = document.getElementById("sidebar");
-  const sidebarTree = document.getElementById("sidebarTree");
-  const drawerBackdrop = document.getElementById("drawerBackdrop");
-  const progressText = document.getElementById("progressText");
-  const progressFill = document.getElementById("progressFill");
-  const breadcrumb = document.getElementById("breadcrumb");
-  const itemTitle = document.getElementById("itemTitle");
-  const itemSubtitle = document.getElementById("itemSubtitle");
-  const deBlockLabel = document.getElementById("deBlockLabel");
-  const giaiBlockLabel = document.getElementById("giaiBlockLabel");
-  const giaiPageCount = document.getElementById("giaiPageCount");
-  const examDeTabs = document.getElementById("examDeTabs");
-  const deGallery = document.getElementById("deGallery");
-  const giaiGallery = document.getElementById("giaiGallery");
-  const solHiddenGate = document.getElementById("solHiddenGate");
-  const toggleSingleSol = document.getElementById("toggleSingleSol");
-  const revealSolBtn = document.getElementById("revealSolBtn");
-  const markDoneBtn = document.getElementById("markDoneBtn");
-  const copyLinkBtn = document.getElementById("copyLinkBtn");
-  const prevBtn = document.getElementById("prevBtn");
-  const nextBtn = document.getElementById("nextBtn");
-  const prevTitle = document.getElementById("prevTitle");
-  const nextTitle = document.getElementById("nextTitle");
   const searchInput = document.getElementById("searchInput");
   const searchResults = document.getElementById("searchResults");
-  const selfTestBtn = document.getElementById("selfTestBtn");
   const themeBtn = document.getElementById("themeBtn");
   const toastEl = document.getElementById("toast");
 
-  // Counts
   document.getElementById("cntTheory").textContent = flatBySection.theory.length;
   document.getElementById("cntCalc").textContent = flatBySection.calc.length;
   document.getElementById("cntExams").textContent = flatBySection.exams.length;
 
-  // Theme init
   if (localStorage.getItem(STORAGE_THEME) === "dark") {
     document.body.classList.add("dark");
     themeBtn.textContent = "☀️";
@@ -127,114 +109,407 @@
     toastEl.textContent = msg;
     toastEl.classList.remove("hidden");
     clearTimeout(showToast._t);
-    showToast._t = setTimeout(() => toastEl.classList.add("hidden"), 2200);
+    showToast._t = setTimeout(() => toastEl.classList.add("hidden"), 2000);
   }
 
-  function updateProgress() {
+  function navigate(hash, push = true) {
+    const target = `#${hash}`;
+    if (location.hash === target) {
+      route();
+      return;
+    }
+    if (push) location.hash = target;
+    else {
+      history.replaceState(null, "", target);
+      route();
+    }
+  }
+
+  function setActiveNavTab(sec) {
+    tabBtns.forEach((b) => b.classList.toggle("active", b.dataset.route === sec));
+  }
+
+  function showOnly(viewEl) {
+    viewHome.classList.add("hidden");
+    viewList.classList.add("hidden");
+    viewReader.classList.add("hidden");
+    viewEl.classList.remove("hidden");
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function formatBreadcrumb(parts) {
+    return parts
+      .map((p, i) => (i === parts.length - 1 ? `<span class="cur">${p}</span>` : `<span>${p}</span><span class="sep">›</span>`))
+      .join("");
+  }
+
+  // ==================== VIEW 1: HOME ====================
+  function renderHome() {
+    setActiveNavTab("home");
+    showOnly(viewHome);
     const total = allItems.length;
-    const count = allItems.filter((x) => doneSet.has(x.key)).length;
-    progressText.textContent = `${count} / ${total}`;
-    progressFill.style.width = `${Math.round((count / Math.max(1, total)) * 100)}%`;
+    const doneTotal = allItems.filter((x) => doneSet.has(x.key)).length;
+    const pct = Math.round((doneTotal / Math.max(1, total)) * 100);
+    document.getElementById("homeProgressText").textContent = `${doneTotal} / ${total} mục (${pct}%)`;
+    document.getElementById("homeProgressFill").style.width = `${pct}%`;
+
+    const dTh = flatBySection.theory.filter((x) => doneSet.has(x.key)).length;
+    const dCa = flatBySection.calc.filter((x) => doneSet.has(x.key)).length;
+    const dEx = flatBySection.exams.filter((x) => doneSet.has(x.key)).length;
+    document.getElementById("homeTheoryProg").textContent = `${dTh} / ${flatBySection.theory.length} câu`;
+    document.getElementById("homeCalcProg").textContent = `${dCa} / ${flatBySection.calc.length} bài`;
+    document.getElementById("homeExamsProg").textContent = `${dEx} / ${flatBySection.exams.length} đề`;
   }
 
-  function openDrawer() {
-    sidebar.classList.add("open");
-    drawerBackdrop.classList.remove("hidden");
-  }
-  function closeDrawer() {
-    sidebar.classList.remove("open");
-    drawerBackdrop.classList.add("hidden");
-  }
-
-  function renderSidebar() {
-    sidebarTree.innerHTML = "";
-
-    if (currentSection === "theory") {
-      for (const grp of DATA.theory) {
-        const block = document.createElement("div");
-        block.className = "group-block";
-        const hdr = document.createElement("button");
-        hdr.className = "group-header";
-        const grpDone = grp.items.filter((it) => doneSet.has(`theory/${it.id}`)).length;
-        hdr.innerHTML = `<span>${grp.shortTitle} (${grpDone}/${grp.items.length})</span><span class="chev">▾</span>`;
-        hdr.onclick = () => block.classList.toggle("collapsed");
-        const body = document.createElement("div");
-        body.className = "group-body";
-        for (const it of grp.items) {
-          const key = `theory/${it.id}`;
-          body.appendChild(makeNavBtn(key, it.title, ""));
-        }
-        block.append(hdr, body);
-        sidebarTree.appendChild(block);
-      }
-    } else if (currentSection === "calc") {
-      for (const ch of DATA.calc) {
-        const block = document.createElement("div");
-        block.className = "group-block";
-        const chProbs = ch.types.flatMap((t) => t.problems);
-        const chDone = chProbs.filter((p) => doneSet.has(`calc/${p.id}`)).length;
-        // Keep current chapter expanded; collapse others only if desired? Keep all expanded for easy browsing of Dạng bài!
-        const hdr = document.createElement("button");
-        hdr.className = "group-header";
-        hdr.innerHTML = `<span>${ch.title} (${chDone}/${chProbs.length})</span><span class="chev">▾</span>`;
-        hdr.onclick = () => block.classList.toggle("collapsed");
-        const body = document.createElement("div");
-        body.className = "group-body";
-
-        for (const tp of ch.types) {
-          const tl = document.createElement("div");
-          tl.className = "type-label";
-          tl.textContent = tp.title;
-          body.appendChild(tl);
-          for (const p of tp.problems) {
-            body.appendChild(makeNavBtn(`calc/${p.id}`, p.title, ""));
-          }
-        }
-        block.append(hdr, body);
-        sidebarTree.appendChild(block);
-      }
-    } else if (currentSection === "exams") {
-      const block = document.createElement("div");
-      block.className = "group-block";
-      const hdr = document.createElement("button");
-      hdr.className = "group-header";
-      const exDone = DATA.exams.filter((e) => doneSet.has(`exams/${e.id}`)).length;
-      hdr.innerHTML = `<span>Ngân hàng đề thi PTIT (${exDone}/${DATA.exams.length})</span><span class="chev">▾</span>`;
-      hdr.onclick = () => block.classList.toggle("collapsed");
-      const body = document.createElement("div");
-      body.className = "group-body";
-      for (const ex of DATA.exams) {
-        body.appendChild(makeNavBtn(`exams/${ex.id}`, ex.title, ex.subtitle));
-      }
-      block.append(hdr, body);
-      sidebarTree.appendChild(block);
+  // ==================== VIEW 2: LIST / DIRECTORY ====================
+  function renderPaginatedItems(items, routeForPage) {
+    if (routeForPage !== lastListKey) {
+      listPage = 1;
+      lastListKey = routeForPage;
     }
+    const listContent = document.getElementById("listContent");
+    const listPagination = document.getElementById("listPagination");
+    const totalPages = Math.max(1, Math.ceil(items.length / LIST_PAGE_SIZE));
+    if (listPage > totalPages) listPage = totalPages;
+    if (listPage < 1) listPage = 1;
 
-    // Scroll active item gently into view inside sidebar
-    const activeEl = sidebarTree.querySelector(".nav-item.active");
-    if (activeEl) {
-      activeEl.scrollIntoView({ block: "nearest" });
+    const slice = items.slice((listPage - 1) * LIST_PAGE_SIZE, listPage * LIST_PAGE_SIZE);
+    const wrap = document.createElement("div");
+    wrap.className = "item-cards";
+
+    for (const rec of slice) {
+      const btn = document.createElement("button");
+      btn.className = "item-row-card" + (doneSet.has(rec.key) ? " done" : "");
+      const pageTotal = rec.de.length + (rec.scans ? rec.scans.length : 0) + rec.giai.length;
+      btn.innerHTML = `
+        <div class="irc-left">
+          <span class="irc-status">✓</span>
+          <div class="irc-text">
+            <div class="irc-title">${rec.title}</div>
+            ${rec.section === "exams" ? `<div class="irc-meta">${rec.subtitle}</div>` : ""}
+          </div>
+        </div>
+        <div class="irc-right">
+          <span class="irc-pages">${pageTotal} trang</span>
+          <span class="irc-arrow">→</span>
+        </div>`;
+      btn.onclick = () => navigate(`view/${rec.key}`);
+      wrap.appendChild(btn);
+    }
+    listContent.innerHTML = "";
+    listContent.appendChild(wrap);
+
+    if (totalPages > 1) {
+      listPagination.classList.remove("hidden");
+      listPagination.innerHTML = "";
+      const prev = document.createElement("button");
+      prev.className = "pg-btn";
+      prev.textContent = "← Trang trước";
+      prev.disabled = listPage === 1;
+      prev.onclick = () => { listPage--; renderPaginatedItems(items, routeForPage); window.scrollTo({ top: 0, behavior: "smooth" }); };
+      listPagination.appendChild(prev);
+
+      for (let p = 1; p <= totalPages; p++) {
+        const b = document.createElement("button");
+        b.className = "pg-btn" + (p === listPage ? " active" : "");
+        b.textContent = `Trang ${p}`;
+        b.onclick = () => { listPage = p; renderPaginatedItems(items, routeForPage); window.scrollTo({ top: 0, behavior: "smooth" }); };
+        listPagination.appendChild(b);
+      }
+
+      const next = document.createElement("button");
+      next.className = "pg-btn";
+      next.textContent = "Trang sau →";
+      next.disabled = listPage === totalPages;
+      next.onclick = () => { listPage++; renderPaginatedItems(items, routeForPage); window.scrollTo({ top: 0, behavior: "smooth" }); };
+      listPagination.appendChild(next);
+    } else {
+      listPagination.classList.add("hidden");
     }
   }
 
-  function makeNavBtn(key, label, sub) {
-    const btn = document.createElement("button");
-    btn.className = "nav-item";
-    if (currentItem && currentItem.key === key) btn.classList.add("active");
-    if (doneSet.has(key)) btn.classList.add("done");
-    btn.dataset.key = key;
-    btn.innerHTML = `<span class="nav-check">✓</span><span>${label}${sub ? `<span class="nav-sub">${sub}</span>` : ""}</span>`;
-    btn.onclick = () => {
-      selectItem(key, true);
-      closeDrawer();
+  function renderTheoryList(groupId) {
+    setActiveNavTab("theory");
+    showOnly(viewList);
+    const grp = DATA.theory.find((g) => g.id === groupId) || DATA.theory[0];
+    const items = grp.items.map((it) => itemByKey.get(`theory/${it.id}`));
+    const doneCnt = items.filter((x) => doneSet.has(x.key)).length;
+
+    document.getElementById("listBackBtn").textContent = "← Trang chủ";
+    document.getElementById("listBackBtn").onclick = () => navigate("home");
+    document.getElementById("listBreadcrumb").innerHTML = formatBreadcrumb(["Trang chủ", "Khu 1: Lý thuyết", grp.shortTitle]);
+    document.getElementById("listTitle").textContent = "Khu 1: Giải bài lý thuyết";
+    document.getElementById("listSubtitle").textContent = grp.title + " • Chọn từng câu để xem thẻ câu hỏi & đáp án cốt lõi.";
+    document.getElementById("listProgressChip").textContent = `Đã ôn ${doneCnt} / ${items.length} câu`;
+
+    const subTabs = document.getElementById("listSubTabs");
+    subTabs.classList.remove("hidden");
+    subTabs.innerHTML = "";
+    for (const g of DATA.theory) {
+      const b = document.createElement("button");
+      b.className = "sub-tab-btn" + (g.id === grp.id ? " active" : "");
+      b.textContent = `${g.shortTitle} (${g.items.length})`;
+      b.onclick = () => { listPage = 1; navigate(`theory/${g.id}`); };
+      subTabs.appendChild(b);
+    }
+
+    renderPaginatedItems(items, `theory/${grp.id}`);
+  }
+
+  function renderCalcChapters() {
+    setActiveNavTab("calc");
+    showOnly(viewList);
+    const totalDone = flatBySection.calc.filter((x) => doneSet.has(x.key)).length;
+
+    document.getElementById("listBackBtn").textContent = "← Trang chủ";
+    document.getElementById("listBackBtn").onclick = () => navigate("home");
+    document.getElementById("listBreadcrumb").innerHTML = formatBreadcrumb(["Trang chủ", "Khu 2: Bài tập tính toán"]);
+    document.getElementById("listTitle").textContent = "Khu 2: Giải bài tính toán (BT Chương 3–7)";
+    document.getElementById("listSubtitle").textContent = "Chọn một Chương để xem danh sách các Dạng bài và bài giải chi tiết từng bước.";
+    document.getElementById("listProgressChip").textContent = `Đã ôn ${totalDone} / ${flatBySection.calc.length} bài`;
+
+    document.getElementById("listSubTabs").classList.add("hidden");
+    document.getElementById("listPagination").classList.add("hidden");
+
+    const grid = document.createElement("div");
+    grid.className = "chapter-grid";
+    for (const ch of DATA.calc) {
+      const probs = ch.types.flatMap((t) => t.problems);
+      const done = probs.filter((p) => doneSet.has(`calc/${p.id}`)).length;
+      const pct = Math.round((done / Math.max(1, probs.length)) * 100);
+      const card = document.createElement("button");
+      card.className = "chapter-card";
+      card.innerHTML = `
+        <div class="cc-top">
+          <span class="cc-kicker">${ch.shortTitle} • ${ch.types.length} dạng bài</span>
+          <span class="cc-stat">${done} / ${probs.length} bài</span>
+        </div>
+        <h3>${ch.title}</h3>
+        <div class="cc-types">${ch.types.map((t) => `• ${t.title} (${t.problems.length})`).join("<br/>")}</div>
+        <div class="cc-bar"><div style="width:${pct}%"></div></div>`;
+      card.onclick = () => { listPage = 1; navigate(`calc/${ch.id}/${ch.types[0].id}`); };
+      grid.appendChild(card);
+    }
+    const listContent = document.getElementById("listContent");
+    listContent.innerHTML = "";
+    listContent.appendChild(grid);
+  }
+
+  function renderCalcChapterDetail(chId, typeId) {
+    setActiveNavTab("calc");
+    showOnly(viewList);
+    const ch = DATA.calc.find((c) => c.id === chId) || DATA.calc[0];
+    const tp = ch.types.find((t) => t.id === typeId) || ch.types[0];
+    const items = tp.problems.map((p) => itemByKey.get(`calc/${p.id}`));
+    const doneCnt = items.filter((x) => doneSet.has(x.key)).length;
+
+    document.getElementById("listBackBtn").textContent = "← Chọn chương khác";
+    document.getElementById("listBackBtn").onclick = () => navigate("calc");
+    document.getElementById("listBreadcrumb").innerHTML = formatBreadcrumb(["Trang chủ", "Tính toán", ch.shortTitle, tp.title]);
+    document.getElementById("listTitle").textContent = ch.title;
+    document.getElementById("listSubtitle").textContent = `Nguồn: ${ch.source} • Chọn Dạng bài bên dưới, sau đó bấm vào từng bài để mở trang đọc & lật trang bài giải.`;
+    document.getElementById("listProgressChip").textContent = `Dạng này: ${doneCnt} / ${items.length} bài`;
+
+    const subTabs = document.getElementById("listSubTabs");
+    subTabs.classList.remove("hidden");
+    subTabs.innerHTML = "";
+    for (const t of ch.types) {
+      const b = document.createElement("button");
+      b.className = "sub-tab-btn" + (t.id === tp.id ? " active" : "");
+      b.textContent = `${t.title} (${t.problems.length})`;
+      b.onclick = () => { listPage = 1; navigate(`calc/${ch.id}/${t.id}`); };
+      subTabs.appendChild(b);
+    }
+
+    renderPaginatedItems(items, `calc/${ch.id}/${tp.id}`);
+  }
+
+  function renderExamList() {
+    setActiveNavTab("exams");
+    showOnly(viewList);
+    const items = flatBySection.exams;
+    const doneCnt = items.filter((x) => doneSet.has(x.key)).length;
+
+    document.getElementById("listBackBtn").textContent = "← Trang chủ";
+    document.getElementById("listBackBtn").onclick = () => navigate("home");
+    document.getElementById("listBreadcrumb").innerHTML = formatBreadcrumb(["Trang chủ", "Khu 3: Giải đề thi thật"]);
+    document.getElementById("listTitle").textContent = "Khu 3: Giải đề thi thật PTIT (2018–2024)";
+    document.getElementById("listSubtitle").textContent = "Trọn bộ 11 đề thi kết thúc học phần — bấm vào từng đề để lật trang Đề gốc, Bản rõ nét và Bài giải chi tiết.";
+    document.getElementById("listProgressChip").textContent = `Đã ôn ${doneCnt} / ${items.length} đề`;
+
+    document.getElementById("listSubTabs").classList.add("hidden");
+    renderPaginatedItems(items, "exams");
+  }
+
+  // ==================== VIEW 3: PAGINATED SINGLE-ITEM READER ====================
+  function buildSlidesForItem(it) {
+    const slides = [];
+    it.de.forEach((src, i) => {
+      slides.push({
+        kind: "de",
+        label: it.section === "theory" ? "Câu hỏi" : (it.section === "exams" ? "Đề rõ nét" : "Đề bài"),
+        src,
+        caption: `${it.title} — Đề bài`,
+      });
+    });
+    if (it.scans && it.scans.length) {
+      it.scans.forEach((src, i) => {
+        slides.push({
+          kind: "scan",
+          label: it.scans.length > 1 ? `Đề gốc (${i + 1})` : "Ảnh đề gốc",
+          src,
+          caption: `${it.title} — Ảnh đề thi gốc${it.scans.length > 1 ? ` (Mặt ${i + 1})` : ""}`,
+        });
+      });
+    }
+    it.giai.forEach((src, i) => {
+      const lbl = it.section === "theory"
+        ? "Đáp án cốt lõi"
+        : (it.giai.length > 1 ? `Giải • Trang ${i + 1}` : "Bài giải chi tiết");
+      slides.push({
+        kind: "giai",
+        label: lbl,
+        src,
+        caption: `${it.title} — ${lbl}`,
+      });
+    });
+    return slides;
+  }
+
+  function renderReader(key, slideIndex = 0) {
+    const it = itemByKey.get(key);
+    if (!it) { navigate("home", false); return; }
+
+    activeItem = it;
+    activeSlides = buildSlidesForItem(it);
+    activeSlideIdx = Math.max(0, Math.min(slideIndex, activeSlides.length - 1));
+    viewAllSlides = false;
+
+    setActiveNavTab(it.section);
+    showOnly(viewReader);
+
+    document.getElementById("readerBackBtn").onclick = () => navigate(it.backRoute);
+    document.getElementById("readerBreadcrumb").innerHTML = formatBreadcrumb(it.breadcrumb);
+    document.getElementById("readerTitle").textContent = it.title;
+    const subEl = document.getElementById("readerSub");
+    if (it.subtitle) { subEl.textContent = it.subtitle; subEl.classList.remove("hidden"); }
+    else subEl.classList.add("hidden");
+
+    const doneBtn = document.getElementById("markDoneBtn");
+    const syncDone = () => {
+      const isDone = doneSet.has(it.key);
+      doneBtn.classList.toggle("done", isDone);
+      doneBtn.querySelector(".btn-lbl").textContent = isDone ? "Đã ôn xong" : "Đánh dấu đã ôn";
     };
-    return btn;
+    syncDone();
+    doneBtn.onclick = () => {
+      if (doneSet.has(it.key)) doneSet.delete(it.key);
+      else doneSet.add(it.key);
+      localStorage.setItem(STORAGE_DONE, JSON.stringify([...doneSet]));
+      syncDone();
+    };
+
+    document.getElementById("copyLinkBtn").onclick = async () => {
+      const url = `${location.origin}${location.pathname}#view/${encodeURIComponent(it.key)}`;
+      try { await navigator.clipboard.writeText(url); showToast("Đã sao chép liên kết bài học!"); }
+      catch { showToast("Đã sẵn sàng chia sẻ từ thanh địa chỉ!"); }
+    };
+
+    // Prev / Next item within same section
+    const secList = flatBySection[it.section];
+    const pos = secList.findIndex((x) => x.key === it.key);
+    const prevIt = pos > 0 ? secList[pos - 1] : null;
+    const nextIt = pos < secList.length - 1 ? secList[pos + 1] : null;
+    const prevBtn = document.getElementById("prevItemBtn");
+    const nextBtn = document.getElementById("nextItemBtn");
+    prevBtn.disabled = !prevIt;
+    nextBtn.disabled = !nextIt;
+    document.getElementById("prevItemTitle").textContent = prevIt ? prevIt.title : "Đầu danh sách";
+    document.getElementById("nextItemTitle").textContent = nextIt ? nextIt.title : "Cuối danh sách";
+    prevBtn.onclick = prevIt ? () => navigate(`view/${prevIt.key}`) : null;
+    nextBtn.onclick = nextIt ? () => navigate(`view/${nextIt.key}`) : null;
+
+    renderActiveSlideUI();
   }
 
-  // Lightbox state
+  function renderActiveSlideUI() {
+    const slideTabs = document.getElementById("slideTabs");
+    const viewAllBtn = document.getElementById("viewAllToggle");
+    const singleStage = document.getElementById("singleSlideStage");
+    const allStage = document.getElementById("allSlidesStage");
+
+    slideTabs.innerHTML = "";
+    activeSlides.forEach((sl, idx) => {
+      const b = document.createElement("button");
+      b.className = `slide-tab is-${sl.kind}` + (!viewAllSlides && idx === activeSlideIdx ? " active" : "");
+      b.textContent = sl.label;
+      b.onclick = () => {
+        viewAllSlides = false;
+        activeSlideIdx = idx;
+        renderActiveSlideUI();
+      };
+      slideTabs.appendChild(b);
+    });
+
+    viewAllBtn.classList.toggle("active", viewAllSlides);
+    viewAllBtn.textContent = viewAllSlides ? "Quay về xem từng trang" : `Xem gộp ${activeSlides.length} trang`;
+    viewAllBtn.onclick = () => {
+      viewAllSlides = !viewAllSlides;
+      renderActiveSlideUI();
+    };
+
+    if (!viewAllSlides) {
+      singleStage.classList.remove("hidden");
+      allStage.classList.add("hidden");
+
+      const sl = activeSlides[activeSlideIdx];
+      const img = document.getElementById("slideImg");
+      img.src = sl.src;
+      img.alt = sl.caption;
+      // Preload adjacent slide for instant page flips
+      if (activeSlideIdx + 1 < activeSlides.length) {
+        const pre = new Image();
+        pre.src = activeSlides[activeSlideIdx + 1].src;
+      }
+      document.getElementById("slideFrame").onclick = () => openLightbox(activeSlides, activeSlideIdx);
+      document.getElementById("slideLabel").textContent = sl.label;
+      document.getElementById("slidePos").textContent = `Trang ${activeSlideIdx + 1} / ${activeSlides.length}`;
+
+      const sp = document.getElementById("slidePrevBtn");
+      const sn = document.getElementById("slideNextBtn");
+      sp.disabled = activeSlideIdx === 0;
+      sn.disabled = activeSlideIdx === activeSlides.length - 1;
+      sp.onclick = () => { if (activeSlideIdx > 0) { activeSlideIdx--; renderActiveSlideUI(); window.scrollTo({ top: 0, behavior: "smooth" }); } };
+      sn.onclick = () => { if (activeSlideIdx < activeSlides.length - 1) { activeSlideIdx++; renderActiveSlideUI(); window.scrollTo({ top: 0, behavior: "smooth" }); } };
+    } else {
+      singleStage.classList.add("hidden");
+      allStage.classList.remove("hidden");
+      allStage.innerHTML = "";
+      activeSlides.forEach((sl, idx) => {
+        const box = document.createElement("div");
+        const cap = document.createElement("div");
+        cap.className = "all-slide-caption";
+        cap.textContent = `${idx + 1}/${activeSlides.length} • ${sl.label}`;
+        const frame = document.createElement("div");
+        frame.className = "img-frame";
+        const img = document.createElement("img");
+        img.src = sl.src;
+        img.alt = sl.caption;
+        img.loading = idx === 0 ? "eager" : "lazy";
+        const hint = document.createElement("span");
+        hint.className = "zoom-hint";
+        hint.textContent = "🔍 Nhấn để phóng to";
+        frame.append(img, hint);
+        frame.onclick = () => openLightbox(activeSlides, idx);
+        box.append(cap, frame);
+        allStage.appendChild(box);
+      });
+    }
+  }
+
+  // ==================== LIGHTBOX ====================
   const lightbox = document.getElementById("lightbox");
   const lbImg = document.getElementById("lbImg");
-  const lbImgWrap = document.getElementById("lbImgWrap");
   const lbCaption = document.getElementById("lbCaption");
   const lbCounter = document.getElementById("lbCounter");
   const lbZoomVal = document.getElementById("lbZoomVal");
@@ -288,200 +563,51 @@
     if (e.target === document.getElementById("lbCanvas")) closeLightbox();
   });
 
-  function buildCurrentGalleryList() {
-    const deImgs = (currentItem.section === "exams" && currentDeMode === "scans" && currentItem.scans.length)
-      ? currentItem.scans
-      : currentItem.de;
-    const list = [];
-    deImgs.forEach((src, i) => list.push({
-      src,
-      caption: `${currentItem.title} — ${currentDeMode === "scans" ? "Ảnh đề gốc" : "Đề bài"}${deImgs.length > 1 ? ` (Trang ${i + 1})` : ""}`,
-    }));
-    const showSol = !selfTestMode || revealedKeys.has(currentItem.key);
-    if (showSol) {
-      currentItem.giai.forEach((src, i) => list.push({
-        src,
-        caption: `${currentItem.title} — Bài giải chi tiết (Trang ${i + 1}/${currentItem.giai.length})`,
-      }));
+  // ==================== ROUTER ====================
+  function route() {
+    const raw = decodeURIComponent(location.hash.replace(/^#/, "")).trim();
+    if (!raw || raw === "home") {
+      renderHome();
+      return;
     }
-    return list;
+    // Support both #view/calc/6.T1 and legacy #calc/6.T1 direct links!
+    if (raw.startsWith("view/")) {
+      const key = raw.slice(5);
+      renderReader(key, 0);
+      return;
+    }
+    if (itemByKey.has(raw)) {
+      renderReader(raw, 0);
+      return;
+    }
+    const parts = raw.split("/");
+    if (parts[0] === "theory") {
+      renderTheoryList(parts[1] || DATA.theory[0].id);
+      return;
+    }
+    if (parts[0] === "calc") {
+      if (parts.length === 1) renderCalcChapters();
+      else renderCalcChapterDetail(parts[1], parts[2]);
+      return;
+    }
+    if (parts[0] === "exams") {
+      renderExamList();
+      return;
+    }
+    renderHome();
   }
 
-  function renderImgStack(container, srcs, offsetInLightbox, labelPrefix) {
-    container.innerHTML = "";
-    const fullList = buildCurrentGalleryList();
-    srcs.forEach((src, idx) => {
-      const frame = document.createElement("div");
-      frame.className = "img-frame";
-      const img = document.createElement("img");
-      img.src = src;
-      img.alt = `${currentItem.title} - ${labelPrefix} ${idx + 1}`;
-      img.loading = idx === 0 ? "eager" : "lazy";
-      const hint = document.createElement("span");
-      hint.className = "zoom-hint";
-      hint.textContent = "🔍 Nhấn để phóng to";
-      frame.append(img, hint);
-      frame.onclick = () => openLightbox(fullList, offsetInLightbox + idx);
-      container.appendChild(frame);
-    });
-  }
-
-  function renderItem() {
-    const it = currentItem;
-    // Update active tab
-    tabBtns.forEach((b) => b.classList.toggle("active", b.dataset.section === currentSection));
-
-    // Breadcrumb
-    breadcrumb.innerHTML = it.breadcrumb
-      .map((part, i) => (i === it.breadcrumb.length - 1 ? `<span class="cur">${part}</span>` : `<span>${part}</span><span class="sep">›</span>`))
-      .join("");
-
-    itemTitle.textContent = it.title;
-    if (it.subtitle) {
-      itemSubtitle.textContent = it.subtitle;
-      itemSubtitle.classList.remove("hidden");
-    } else {
-      itemSubtitle.classList.add("hidden");
-    }
-
-    // Labels
-    deBlockLabel.textContent = it.section === "theory" ? "CÂU HỎI LÝ THUYẾT" : (it.section === "exams" ? "ĐỀ THI" : "ĐỀ BÀI");
-    giaiBlockLabel.textContent = it.section === "theory" ? "ĐÁP ÁN CỐT LÕI" : "BÀI GIẢI CHI TIẾT (ĐẦY ĐỦ TỪNG BƯỚC)";
-    giaiPageCount.textContent = `${it.giai.length} trang ảnh`;
-
-    // Exam original scan switcher
-    if (it.section === "exams" && it.scans.length > 0) {
-      examDeTabs.classList.remove("hidden");
-      examDeTabs.querySelectorAll(".mini-tab").forEach((t) => {
-        t.classList.toggle("active", t.dataset.deMode === currentDeMode);
-      });
-    } else {
-      examDeTabs.classList.add("hidden");
-      currentDeMode = "clean";
-    }
-
-    // Render De images
-    const deSrcs = (it.section === "exams" && currentDeMode === "scans" && it.scans.length) ? it.scans : it.de;
-    renderImgStack(deGallery, deSrcs, 0, "Đề bài");
-
-    // Render Solution images (respecting self-test mode)
-    const showSol = !selfTestMode || revealedKeys.has(it.key);
-    if (showSol) {
-      solHiddenGate.classList.add("hidden");
-      giaiGallery.classList.remove("hidden");
-      renderImgStack(giaiGallery, it.giai, deSrcs.length, "Bài giải");
-      if (selfTestMode) {
-        toggleSingleSol.classList.remove("hidden");
-        toggleSingleSol.textContent = "Ẩn lời giải";
-      } else {
-        toggleSingleSol.classList.add("hidden");
-      }
-    } else {
-      solHiddenGate.classList.remove("hidden");
-      giaiGallery.classList.add("hidden");
-      giaiGallery.innerHTML = "";
-      toggleSingleSol.classList.add("hidden");
-    }
-
-    // Done button
-    const isDone = doneSet.has(it.key);
-    markDoneBtn.classList.toggle("done", isDone);
-    markDoneBtn.querySelector(".btn-lbl").textContent = isDone ? "Đã ôn xong" : "Đánh dấu đã ôn";
-
-    // Prev / Next
-    const list = flatBySection[currentSection];
-    const pos = list.findIndex((x) => x.key === it.key);
-    const prev = pos > 0 ? list[pos - 1] : null;
-    const next = pos < list.length - 1 ? list[pos + 1] : null;
-    prevBtn.disabled = !prev;
-    nextBtn.disabled = !next;
-    prevTitle.textContent = prev ? prev.title : "Đầu danh sách";
-    nextTitle.textContent = next ? next.title : "Cuối danh sách";
-    prevBtn.onclick = prev ? () => selectItem(prev.key, true) : null;
-    nextBtn.onclick = next ? () => selectItem(next.key, true) : null;
-
-    renderSidebar();
-    updateProgress();
-  }
-
-  function selectItem(key, updateHash = false, scrollTop = true) {
-    const rec = itemByKey.get(key);
-    if (!rec) return;
-    currentSection = rec.section;
-    currentItem = rec;
-    currentDeMode = "clean";
-    if (updateHash) {
-      history.replaceState(null, "", `#${encodeURIComponent(key)}`);
-    }
-    renderItem();
-    if (scrollTop) {
-      document.getElementById("itemViewer").scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  }
-
-  function switchSection(sec) {
-    currentSection = sec;
-    const first = flatBySection[sec][0];
-    if (first) selectItem(first.key, true, true);
-  }
-
-  // Event bindings
-  tabBtns.forEach((btn) => {
-    btn.onclick = () => switchSection(btn.dataset.section);
+  // ==================== GLOBAL EVENTS ====================
+  tabBtns.forEach((b) => {
+    b.onclick = () => { listPage = 1; navigate(b.dataset.route); };
   });
-  document.querySelectorAll(".zone-card").forEach((card) => {
-    card.onclick = () => switchSection(card.dataset.jump);
+  document.querySelectorAll(".zone-tile").forEach((b) => {
+    b.onclick = () => { listPage = 1; navigate(b.dataset.go); };
   });
   document.getElementById("brandHome").onclick = (e) => {
     e.preventDefault();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    navigate("home");
   };
-  document.getElementById("menuToggle").onclick = openDrawer;
-  document.getElementById("closeDrawer").onclick = closeDrawer;
-  drawerBackdrop.onclick = closeDrawer;
-
-  examDeTabs.querySelectorAll(".mini-tab").forEach((btn) => {
-    btn.onclick = () => {
-      currentDeMode = btn.dataset.deMode;
-      renderItem();
-    };
-  });
-
-  revealSolBtn.onclick = () => {
-    revealedKeys.add(currentItem.key);
-    renderItem();
-  };
-  toggleSingleSol.onclick = () => {
-    if (revealedKeys.has(currentItem.key)) revealedKeys.delete(currentItem.key);
-    else revealedKeys.add(currentItem.key);
-    renderItem();
-  };
-
-  selfTestBtn.onclick = () => {
-    selfTestMode = !selfTestMode;
-    revealedKeys.clear();
-    selfTestBtn.classList.toggle("active", selfTestMode);
-    showToast(selfTestMode ? "Đã bật Chế độ tự luyện (ẩn lời giải)" : "Đã tắt Chế độ tự luyện (hiện luôn lời giải)");
-    renderItem();
-  };
-
-  markDoneBtn.onclick = () => {
-    if (doneSet.has(currentItem.key)) doneSet.delete(currentItem.key);
-    else doneSet.add(currentItem.key);
-    localStorage.setItem(STORAGE_DONE, JSON.stringify([...doneSet]));
-    renderItem();
-  };
-
-  copyLinkBtn.onclick = async () => {
-    const url = `${location.origin}${location.pathname}#${encodeURIComponent(currentItem.key)}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      showToast("Đã sao chép liên kết bài học!");
-    } catch {
-      showToast("Đã cập nhật địa chỉ trên thanh URL!");
-    }
-  };
-
   themeBtn.onclick = () => {
     const isDark = document.body.classList.toggle("dark");
     themeBtn.textContent = isDark ? "☀️" : "🌙";
@@ -491,25 +617,22 @@
   // Search
   function runSearch(q) {
     const clean = q.trim().toLowerCase();
-    if (!clean) {
-      searchResults.classList.add("hidden");
-      return;
-    }
+    if (!clean) { searchResults.classList.add("hidden"); return; }
     const tokens = clean.split(/\s+/);
     const hits = allItems.filter((it) => tokens.every((t) => it.keywords.includes(t))).slice(0, 14);
     searchResults.innerHTML = "";
     if (!hits.length) {
-      searchResults.innerHTML = `<div class="search-empty">Không tìm thấy kết quả cho “${q}”</div>`;
+      searchResults.innerHTML = `<div class="search-empty">Không tìm thấy “${q}”</div>`;
     } else {
       for (const h of hits) {
         const b = document.createElement("button");
         b.className = "search-item";
         const tag = h.section === "theory" ? "Lý thuyết" : (h.section === "calc" ? "Bài tập tính toán" : "Giải đề thi");
-        b.innerHTML = `<small>${tag} • ${h.breadcrumb.slice(1, -1).join(" › ") || h.id}</small><span>${h.title}</span>`;
+        b.innerHTML = `<small>${tag} • ${h.breadcrumb.slice(2, -1).join(" › ") || h.id}</small><span>${h.title}</span>`;
         b.onclick = () => {
           searchResults.classList.add("hidden");
           searchInput.value = "";
-          selectItem(h.key, true, true);
+          navigate(`view/${h.key}`);
         };
         searchResults.appendChild(b);
       }
@@ -539,27 +662,12 @@
     if (e.key === "/") {
       e.preventDefault();
       searchInput.focus();
-    } else if (e.key === "ArrowLeft" && !prevBtn.disabled) {
-      prevBtn.click();
-    } else if (e.key === "ArrowRight" && !nextBtn.disabled) {
-      nextBtn.click();
+    } else if (!viewReader.classList.contains("hidden") && !viewAllSlides) {
+      if (e.key === "ArrowLeft" && activeSlideIdx > 0) { activeSlideIdx--; renderActiveSlideUI(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+      else if (e.key === "ArrowRight" && activeSlideIdx < activeSlides.length - 1) { activeSlideIdx++; renderActiveSlideUI(); window.scrollTo({ top: 0, behavior: "smooth" }); }
     }
   });
 
-  // Load initial route from URL hash or default to calc/3.T1 (or theory/1.1)
-  function initFromHash() {
-    const raw = decodeURIComponent(location.hash.replace(/^#/, ""));
-    if (raw && itemByKey.has(raw)) {
-      selectItem(raw, false, false);
-      return;
-    }
-    if (raw === "theory" || raw === "calc" || raw === "exams") {
-      currentSection = raw;
-      selectItem(flatBySection[raw][0].key, false, false);
-      return;
-    }
-    selectItem("theory/1.1", false, false);
-  }
-  window.addEventListener("hashchange", initFromHash);
-  initFromHash();
+  window.addEventListener("hashchange", route);
+  route();
 })();
